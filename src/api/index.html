@@ -1,0 +1,179 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ABSA LSTM Demo</title>
+  <style>
+    :root { --bg:#f7fafc; --card:#ffffff; --ink:#102a43; --muted:#486581; --accent:#0ea5a4; --line:#d9e2ec; --gt:#166534; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; background:linear-gradient(135deg,#f7fafc,#eef7ff); color:var(--ink); }
+    .wrap { max-width:980px; margin:0 auto; padding:24px; }
+    h1 { margin:0 0 8px; font-size:1.8rem; }
+    p { color:var(--muted); margin-top:0; }
+    .grid { display:grid; grid-template-columns:1fr; gap:16px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; box-shadow:0 8px 18px rgba(16,42,67,.06); }
+    textarea { width:100%; min-height:110px; padding:12px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+    button { background:var(--accent); color:#fff; border:none; border-radius:8px; padding:10px 14px; cursor:pointer; font-weight:600; }
+    button:disabled { opacity:.6; cursor:not-allowed; }
+    select { padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+    .pill { display:inline-block; padding:4px 8px; border-radius:999px; background:#e6fffa; color:#006d66; margin:4px 6px 0 0; font-size:.85rem; }
+    .ground-truth { margin-top:10px; color:var(--ink); background:#ecfdf3; border:1px solid #86efac; border-radius:10px; padding:12px; white-space:normal; }
+    .gt-block { background:#ffffff; border:1px solid #d1fae5; border-radius:8px; padding:8px 10px; margin-bottom:8px; }
+    .gt-block:last-child { margin-bottom:0; }
+    .gt-subtitle { color:#166534; font-weight:700; font-size:.9rem; margin-bottom:6px; }
+    .gt-values { display:flex; flex-wrap:wrap; gap:6px; }
+    .gt-chip { display:inline-block; padding:3px 8px; border-radius:999px; background:#dcfce7; color:#166534; border:1px solid #86efac; font-size:.82rem; font-weight:600; }
+    .gt-na { display:inline-block; color:#475569; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:999px; padding:3px 8px; font-style:italic; font-weight:600; font-size:.82rem; }
+    pre { background:#0b1f33; color:#e6f1ff; border-radius:8px; padding:12px; overflow:auto; }
+    @media (max-width:680px){ .wrap{padding:14px;} }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>ABSA LSTM Demo</h1>
+    <p>Find aspect terms, aspect polarity, and predicted aspect categories from a sentence.</p>
+
+    <div class="grid">
+      <section class="card">
+        <h3>Analyze Custom Text</h3>
+        <textarea id="textInput" placeholder="Type a restaurant review sentence..."></textarea>
+        <div class="row" style="margin-top:10px;">
+          <button id="analyzeBtn">Analyze</button>
+          <span id="status" style="color:var(--muted);"></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>Try Test Set Samples</h3>
+        <div class="row">
+          <select id="sampleSelect"></select>
+          <button id="loadSampleBtn">Load Sample</button>
+        </div>
+        <p id="sampleGroundTruth" class="ground-truth"></p>
+      </section>
+
+      <section class="card">
+        <h3>Prediction Result</h3>
+        <div><strong>Aspect Terms:</strong> <span id="aspectTerms"></span></div>
+        <div style="margin-top:10px;"><strong>Aspect Polarity:</strong><pre id="aspectPolarity">{}</pre></div>
+        <div style="margin-top:10px;"><strong>Aspect Categories:</strong> <span id="categories"></span></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const sampleSelect = document.getElementById('sampleSelect');
+    const sampleGroundTruth = document.getElementById('sampleGroundTruth');
+
+    async function loadSamples() {
+      const resp = await fetch('/api/samples?limit=10');
+      const data = await resp.json();
+      sampleSelect.innerHTML = '';
+      data.samples.forEach((s, idx) => {
+        const opt = document.createElement('option');
+        opt.value = s.text;
+        opt.dataset.groundTruth = JSON.stringify(s);
+        opt.textContent = `${idx + 1}. ${s.text.slice(0, 90)}`;
+        sampleSelect.appendChild(opt);
+      });
+      if (data.samples.length) showGroundTruth(data.samples[0]);
+    }
+
+    function escapeHtml(text) {
+      return String(text)
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function chipsHtml(values, emptyLabel) {
+      if (!values || !values.length) return `<span class="gt-na">${escapeHtml(emptyLabel)}</span>`;
+      return values.map(v => `<span class="gt-chip">${escapeHtml(v)}</span>`).join('');
+    }
+
+    function polarityChipsHtml(pairs, emptyLabel) {
+      if (!pairs || !pairs.length) return `<span class="gt-na">${escapeHtml(emptyLabel)}</span>`;
+      return pairs
+        .map(p => {
+          const term = escapeHtml(p.aspect_term || 'unknown');
+          const polarity = escapeHtml(p.polarity || 'unknown');
+          return `<span class="gt-chip">${term} -> ${polarity}</span>`;
+        })
+        .join('');
+    }
+
+    function showGroundTruth(sample) {
+      const aspects = (sample.ground_truth_aspect_terms && sample.ground_truth_aspect_terms.length)
+        ? sample.ground_truth_aspect_terms.map(escapeHtml).join(', ')
+        : 'No aspect terms annotated';
+      const categories = (sample.ground_truth_categories && sample.ground_truth_categories.length)
+        ? sample.ground_truth_categories.map(escapeHtml).join(', ')
+        : 'No categories annotated';
+
+      sampleGroundTruth.innerHTML = `
+        <div><strong>Ground Truth aspects:</strong> ${aspects}</div>
+        <div style="margin-top:6px;"><strong>Ground Truth polarity:</strong> ${polarityChipsHtml(sample.ground_truth_aspect_polarities, 'No polarity annotations')}</div>
+        <div style="margin-top:6px;"><strong>Ground Truth categories:</strong> ${categories}</div>
+      `;
+    }
+
+    function renderPills(containerId, values) {
+      const el = document.getElementById(containerId);
+      el.innerHTML = '';
+      (values || []).forEach(v => {
+        const span = document.createElement('span');
+        span.className = 'pill';
+        span.textContent = v;
+        el.appendChild(span);
+      });
+      if (!values || !values.length) el.textContent = 'None';
+    }
+
+    async function analyzeText(text) {
+      statusEl.textContent = 'Running inference...';
+      const resp = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        statusEl.textContent = data.detail || 'Error';
+        return;
+      }
+      renderPills('aspectTerms', data.aspect_terms);
+      document.getElementById('aspectPolarity').textContent = JSON.stringify(data.aspect_polarities, null, 2);
+      renderPills('categories', data.aspect_categories);
+      statusEl.textContent = '';
+    }
+
+    document.getElementById('analyzeBtn').addEventListener('click', async () => {
+      const text = document.getElementById('textInput').value.trim();
+      if (!text) { statusEl.textContent = 'Please enter text.'; return; }
+      await analyzeText(text);
+    });
+
+    document.getElementById('loadSampleBtn').addEventListener('click', async () => {
+      const selected = sampleSelect.options[sampleSelect.selectedIndex];
+      if (!selected) return;
+      const sample = JSON.parse(selected.dataset.groundTruth);
+      showGroundTruth(sample);
+      document.getElementById('textInput').value = selected.value;
+      await analyzeText(selected.value);
+    });
+
+    sampleSelect.addEventListener('change', () => {
+      const selected = sampleSelect.options[sampleSelect.selectedIndex];
+      if (!selected) return;
+      showGroundTruth(JSON.parse(selected.dataset.groundTruth));
+    });
+
+    loadSamples();
+  </script>
+</body>
+</html>

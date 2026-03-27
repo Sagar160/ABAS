@@ -1,0 +1,20 @@
+# ABSA project: Python cache/runtime files
+__pycache__/
+*.py[cod]
+
+# Local virtual environment
+.venv/
+
+# Notebook runtime artifacts
+.ipynb_checkpoints/
+
+# Local editor/OS noise
+.DS_Store
+Thumbs.db
+.~lock.*
+
+# Generated training outputs (reproducible)
+absa_lstm_models/*.pt
+absa_lstm_models/vocabs_and_labels.json
+absa_lstm_models/results.txt
+results.txt

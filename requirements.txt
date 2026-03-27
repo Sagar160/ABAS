@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+torch
+spacy
+matplotlib
+plotly
+lxml
+textblob
+gensim
+scikit-learn
